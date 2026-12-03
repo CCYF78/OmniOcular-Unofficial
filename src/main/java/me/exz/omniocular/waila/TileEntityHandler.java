@@ -1,12 +1,17 @@
 package me.exz.omniocular.waila;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import net.minecraft.block.Block;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.world.World;
@@ -19,6 +24,7 @@ import me.exz.omniocular.IScript;
 import me.exz.omniocular.config.Config;
 import me.exz.omniocular.handler.XMLConfigHandler;
 import me.exz.omniocular.util.GTCompat;
+import me.exz.omniocular.util.LogHelper;
 
 public class TileEntityHandler implements IWailaDataProvider {
 
@@ -94,13 +100,66 @@ public class TileEntityHandler implements IWailaDataProvider {
         return currenttip;
     }
 
+    private static final Set<String> oversized = new HashSet<>();
+    private static final Set<String> logged = new HashSet<>();
+
     @Override
     public NBTTagCompound getNBTData(EntityPlayerMP player, TileEntity te, NBTTagCompound tag, World world, int x,
         int y, int z) {
         if (te != null) {
             te.writeToNBT(tag);
             GTCompat.appendInfo(te, tag);
+            shrink(te, tag);
         }
         return tag;
+    }
+
+    private static void shrink(TileEntity te, NBTTagCompound tag) {
+        try {
+            String cls = te.getClass()
+                .getName();
+            if (oversized.contains(cls)) {
+                stripOutputs(tag);
+                return;
+            }
+
+            int total = nbtSize(tag);
+            if (!logged.contains(cls)) {
+                logged.add(cls);
+                LogHelper.info("[OOU] NBT " + total + " bytes @ " + cls);
+            }
+            if (total <= 24000) return;
+
+            StringBuilder sb = new StringBuilder("[OOU] oversize " + total + " @ " + cls + " |");
+            for (String key : new ArrayList<>(tag.func_150296_c())) {
+                NBTTagCompound single = new NBTTagCompound();
+                single.setTag(key, tag.getTag(key));
+                sb.append(' ')
+                    .append(key)
+                    .append('=')
+                    .append(nbtSize(single));
+            }
+            LogHelper.info(sb.toString());
+
+            stripOutputs(tag);
+            oversized.add(cls);
+            LogHelper.info("[OOU] after strip: " + nbtSize(tag) + " bytes");
+        } catch (Throwable ignored) {}
+    }
+
+    private static void stripOutputs(NBTTagCompound tag) {
+        for (String key : new ArrayList<>(tag.func_150296_c())) {
+            if (key.startsWith("mOutputItem") || key.startsWith("mOutputFluids")) tag.removeTag(key);
+        }
+    }
+
+    private static int nbtSize(NBTTagCompound tag) {
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            CompressedStreamTools.write(tag, new DataOutputStream(out));
+            return out.size();
+        } catch (Throwable t) {
+            return 0;
+        }
     }
 }
