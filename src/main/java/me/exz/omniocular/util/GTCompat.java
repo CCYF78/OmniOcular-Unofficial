@@ -126,7 +126,10 @@ public final class GTCompat {
 
     private static void appendExoFoundryInfo(Object mte, NBTTagCompound tag) {
         try {
-            if (!EXO_CLASS.equals(mte.getClass().getName())) return;
+            if (!EXO_CLASS.equals(
+                mte.getClass()
+                    .getName()))
+                return;
             if (!exoReady) exoReady = initExo(mte);
 
             Object fd = exoData.get(mte);
@@ -187,7 +190,10 @@ public final class GTCompat {
 
     private static void appendQFTInfo(Object mte, NBTTagCompound tag) {
         try {
-            if (!QFT_CLASS.equals(mte.getClass().getName())) return;
+            if (!QFT_CLASS.equals(
+                mte.getClass()
+                    .getName()))
+                return;
             if (!qftReady) qftReady = initQFT(mte);
 
             if (qftFocus != null) tag.setInteger("ooQFTFocus", qftFocus.getInt(mte));
@@ -232,7 +238,10 @@ public final class GTCompat {
             } else {
                 int fi = circuit - items.length;
                 if (fluids != null && fi >= 0 && fi < fluids.length && fluids[fi] != null) {
-                    tag.setString("ooQFTFluid", fluids[fi].getFluid().getName());
+                    tag.setString(
+                        "ooQFTFluid",
+                        fluids[fi].getFluid()
+                            .getName());
                 }
             }
         } catch (Throwable ignored) {}
@@ -248,7 +257,8 @@ public final class GTCompat {
 
             Object logic = qftLogic.get(mte);
             if (logic == null) return false;
-            qftCircuit = logic.getClass().getDeclaredMethod("findProgrammedCircuitNumber");
+            qftCircuit = logic.getClass()
+                .getDeclaredMethod("findProgrammedCircuitNumber");
             qftCircuit.setAccessible(true);
 
             qftRecipe = findFieldUp(logic.getClass(), "lastRecipe");
@@ -263,8 +273,7 @@ public final class GTCompat {
         }
     }
 
-    private static final String[] MODULE_CLASSES = {
-        "tectech.thing.metaTileEntity.multi.godforge.MTESmeltingModule",
+    private static final String[] MODULE_CLASSES = { "tectech.thing.metaTileEntity.multi.godforge.MTESmeltingModule",
         "tectech.thing.metaTileEntity.multi.godforge.MTEMoltenModule",
         "tectech.thing.metaTileEntity.multi.godforge.MTEPlasmaModule",
         "tectech.thing.metaTileEntity.multi.godforge.MTEExoticModule" };
@@ -298,8 +307,10 @@ public final class GTCompat {
             int n = 0;
             for (int i = 0; i < fs.length && n < 16; i++) {
                 if (fs[i] == null || fs[i].getFluid() == null) continue;
-                c.setString(n + "n", fs[i].getFluid()
-                    .getName());
+                c.setString(
+                    n + "n",
+                    fs[i].getFluid()
+                        .getName());
                 c.setInteger(n + "a", fs[i].amount);
                 n++;
             }
@@ -333,7 +344,10 @@ public final class GTCompat {
 
     private static void appendForgeInfo(Object mte, NBTTagCompound tag) {
         try {
-            if (!FORGE_CLASS.equals(mte.getClass().getName())) return;
+            if (!FORGE_CLASS.equals(
+                mte.getClass()
+                    .getName()))
+                return;
             if (!fogReady) fogReady = initForge(mte);
             if (!fogReady) return;
 
