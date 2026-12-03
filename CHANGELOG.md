@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.7.3]
+
+### 新增
+
+- `ooInfo` 新增五处反射注入，旧版 GT 缺类或缺字段时自动跳过、不影响原显示：
+  - DTPF
+  - LATEX
+  - QFT
+  - 神锻
+- `@Mod` 增加 `acceptableRemoteVersions = "*"`：允许客户端与服务端版本不一致时完成握手
+
+### 修复
+
+- 修复 WAILA 包体积超限导致掉线：NBT 超过 24 KB 时逐 key 打印体积，并裁掉 `mOutputItem*` / `mOutputFluids*`
+- 缓存每行脚本的 MD5，避免每次 WAILA 请求重复计算，`initEngine()` 时一并清空
+- `getBody()` 改用 `n.hashCode()`，省掉一次整棵 NBT 树的字符串化
+
 ## [1.7.2] - 2026-11-24
 
 ### 新增
