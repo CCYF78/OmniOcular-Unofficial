@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.nbt.NBTTagString;
@@ -105,7 +106,284 @@ public final class GTCompat {
             tag.setBoolean("ooInfoDecodable", decode != null);
 
             appendAntimatterForge(mte, tag);
+            appendLatexInfo(mte, tag);
+            appendQFTInfo(mte, tag);
+            appendExoFoundryInfo(mte, tag);
+            appendForgeInfo(mte, tag);
+            appendModuleInputs(mte, tag);
         } catch (Throwable ignored) {}
+    }
+
+    private static final String EXO_CLASS = "gregtech.common.tileentities.machines.multi.foundry.MTEExoFoundry";
+
+    private static volatile boolean exoReady = false;
+    private static Field exoData;
+    private static Field exoSpd;
+    private static Field exoEu;
+    private static Field exoPar;
+    private static Field exoOc;
+    private static Field exoEnt;
+
+    private static void appendExoFoundryInfo(Object mte, NBTTagCompound tag) {
+        try {
+            if (!EXO_CLASS.equals(mte.getClass().getName())) return;
+            if (!exoReady) exoReady = initExo(mte);
+
+            Object fd = exoData.get(mte);
+            if (fd == null) return;
+            if (exoSpd != null) tag.setFloat("ooFoundrySpd", exoSpd.getFloat(fd));
+            if (exoEu != null) tag.setFloat("ooFoundryEu", exoEu.getFloat(fd));
+            if (exoPar != null) tag.setFloat("ooFoundryPar", exoPar.getFloat(fd));
+            if (exoOc != null) tag.setFloat("ooFoundryOc", exoOc.getFloat(fd));
+            if (exoEnt != null) {
+                Object ent = exoEnt.get(fd);
+                if (ent instanceof String) tag.setString("ooFoundryEnt", (String) ent);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static boolean initExo(Object mte) {
+        try {
+            exoData = findFieldUp(mte.getClass(), "foundryData");
+            if (exoData == null) return false;
+            Object fd = exoData.get(mte);
+            if (fd == null) return false;
+            Class<?> fc = fd.getClass();
+            exoSpd = findFieldUp(fc, "speedModifierAdj");
+            exoEu = findFieldUp(fc, "euEffAdj");
+            exoPar = findFieldUp(fc, "parallelScaleAdj");
+            exoOc = findFieldUp(fc, "ocFactorAdditive");
+            exoEnt = findFieldUp(fc, "entropySuffix");
+            return exoSpd != null && exoEu != null && exoPar != null && exoOc != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void appendLatexInfo(Object mte, NBTTagCompound tag) {
+        try {
+            Class<?> cls = mte.getClass();
+            if (!"gregtech.common.tileentities.machines.multi.MTELatex".equals(cls.getName())) return;
+
+            Field tierField = cls.getDeclaredField("itemPipeTier");
+            tierField.setAccessible(true);
+            tag.setInteger("ooLatexPipe", tierField.getInt(mte));
+        } catch (Throwable ignored) {}
+    }
+
+    private static final String QFT_CLASS = "gtPlusPlus.xmod.gregtech.common.tileentities.machines.multi.production."
+        + "MTEQuantumForceTransformer";
+
+    private static volatile boolean qftReady = false;
+    private static volatile boolean qftCircuitBroken = false;
+    private static Field qftFocus;
+    private static Field qftCraft;
+    private static Field qftLogic;
+    private static Field qftRecipe;
+    private static Field qftOut;
+    private static Field qftFluidOut;
+    private static Field qftChances;
+    private static Method qftCircuit;
+
+    private static void appendQFTInfo(Object mte, NBTTagCompound tag) {
+        try {
+            if (!QFT_CLASS.equals(mte.getClass().getName())) return;
+            if (!qftReady) qftReady = initQFT(mte);
+
+            if (qftFocus != null) tag.setInteger("ooQFTFocus", qftFocus.getInt(mte));
+            if (qftCraft != null) tag.setInteger("ooQFTCraft", qftCraft.getInt(mte));
+            if (!qftReady) return;
+
+            Object logic = qftLogic.get(mte);
+            if (logic == null) return;
+            Object recipe = qftRecipe.get(logic);
+            if (recipe == null) return;
+            ItemStack[] items = (ItemStack[]) qftOut.get(recipe);
+            FluidStack[] fluids = (FluidStack[]) qftFluidOut.get(recipe);
+            int total = items.length + (fluids == null ? 0 : fluids.length);
+
+            int circuit = -1;
+            if (!qftCircuitBroken) {
+                try {
+                    circuit = (Integer) qftCircuit.invoke(logic);
+                } catch (Throwable ignored) {
+                    qftCircuitBroken = true;
+                }
+            }
+            if (circuit < 0 && qftChances != null && tag.getBoolean("doNeptunium")) {
+                try {
+                    int[] chances = (int[]) qftChances.get(logic);
+                    if (chances != null && chances.length == total) {
+                        int best = 0;
+                        for (int i = 1; i < chances.length; i++) {
+                            if (chances[i] > chances[best]) best = i;
+                        }
+                        if (chances[best] > 0) circuit = best;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (circuit < 0 || circuit >= total) return;
+
+            tag.setInteger("ooQFTOutIdx", circuit + 1);
+            if (circuit < items.length) {
+                ItemStack stack = items[circuit];
+                if (stack == null) return;
+                tag.setTag("ooQFTItem", stack.writeToNBT(new NBTTagCompound()));
+            } else {
+                int fi = circuit - items.length;
+                if (fluids != null && fi >= 0 && fi < fluids.length && fluids[fi] != null) {
+                    tag.setString("ooQFTFluid", fluids[fi].getFluid().getName());
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static boolean initQFT(Object mte) {
+        try {
+            Class<?> cls = mte.getClass();
+            qftFocus = findFieldUp(cls, "mFocusingTier");
+            qftCraft = findFieldUp(cls, "mCraftingTier");
+            qftLogic = findFieldUp(cls, "processingLogic");
+            if (qftLogic == null) return false;
+
+            Object logic = qftLogic.get(mte);
+            if (logic == null) return false;
+            qftCircuit = logic.getClass().getDeclaredMethod("findProgrammedCircuitNumber");
+            qftCircuit.setAccessible(true);
+
+            qftRecipe = findFieldUp(logic.getClass(), "lastRecipe");
+            if (qftRecipe == null) return false;
+            qftOut = findFieldUp(qftRecipe.getType(), "mOutputs");
+            qftFluidOut = findFieldUp(qftRecipe.getType(), "mFluidOutputs");
+            if (qftOut == null || qftFluidOut == null) return false;
+            qftChances = findFieldUp(logic.getClass(), "chances");
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static final String[] MODULE_CLASSES = {
+        "tectech.thing.metaTileEntity.multi.godforge.MTESmeltingModule",
+        "tectech.thing.metaTileEntity.multi.godforge.MTEMoltenModule",
+        "tectech.thing.metaTileEntity.multi.godforge.MTEPlasmaModule",
+        "tectech.thing.metaTileEntity.multi.godforge.MTEExoticModule" };
+
+    private static volatile boolean modInReady = false;
+    private static Field modLogic;
+    private static Field modFluids;
+
+    private static void appendModuleInputs(Object mte, NBTTagCompound tag) {
+        try {
+            String cn = mte.getClass()
+                .getName();
+            boolean hit = false;
+            for (String c : MODULE_CLASSES) {
+                if (c.equals(cn)) {
+                    hit = true;
+                    break;
+                }
+            }
+            if (!hit) return;
+            if (!modInReady) modInReady = initModuleInputs(mte);
+            if (!modInReady) return;
+
+            Object logic = modLogic.get(mte);
+            if (logic == null) return;
+            Object raw = modFluids.get(logic);
+            if (!(raw instanceof FluidStack[])) return;
+
+            FluidStack[] fs = (FluidStack[]) raw;
+            NBTTagCompound c = new NBTTagCompound();
+            int n = 0;
+            for (int i = 0; i < fs.length && n < 16; i++) {
+                if (fs[i] == null || fs[i].getFluid() == null) continue;
+                c.setString(n + "n", fs[i].getFluid()
+                    .getName());
+                c.setInteger(n + "a", fs[i].amount);
+                n++;
+            }
+            c.setInteger("count", n);
+            tag.setTag("ooModFluids", c);
+        } catch (Throwable ignored) {}
+    }
+
+    private static boolean initModuleInputs(Object mte) {
+        try {
+            modLogic = findFieldUp(mte.getClass(), "processingLogic");
+            if (modLogic == null) return false;
+            Object logic = modLogic.get(mte);
+            if (logic == null) return false;
+            modFluids = findFieldUp(logic.getClass(), "inputFluids");
+            return modFluids != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static final String FORGE_CLASS = "tectech.thing.metaTileEntity.multi.godforge.MTEForgeOfGods";
+
+    private static volatile boolean fogReady = false;
+    private static Method fogGetData;
+    private static Field fogProgress;
+    private static Field fogPctPow;
+    private static Field fogPctRec;
+    private static Field fogPctFuel;
+    private static Field fogPctStr;
+
+    private static void appendForgeInfo(Object mte, NBTTagCompound tag) {
+        try {
+            if (!FORGE_CLASS.equals(mte.getClass().getName())) return;
+            if (!fogReady) fogReady = initForge(mte);
+            if (!fogReady) return;
+
+            Object data = fogGetData.invoke(mte);
+            if (data == null) return;
+
+            if (fogProgress != null) {
+                Object raw = fogProgress.get(data);
+                if (raw instanceof int[]) {
+                    int[] mp = (int[]) raw;
+                    for (int i = 0; i < mp.length && i < 4; i++) tag.setInteger("ooFogM" + i, mp[i]);
+                }
+            }
+            if (fogPctPow != null) tag.setFloat("ooFogP0", fogPctPow.getFloat(data));
+            if (fogPctRec != null) tag.setFloat("ooFogP1", fogPctRec.getFloat(data));
+            if (fogPctFuel != null) tag.setFloat("ooFogP2", fogPctFuel.getFloat(data));
+            if (fogPctStr != null) tag.setFloat("ooFogP3", fogPctStr.getFloat(data));
+        } catch (Throwable ignored) {}
+    }
+
+    private static boolean initForge(Object mte) {
+        try {
+            fogGetData = mte.getClass()
+                .getMethod("getData");
+            Object data = fogGetData.invoke(mte);
+            if (data == null) return false;
+            Class<?> dc = data.getClass();
+            fogProgress = findFieldUp(dc, "milestoneProgress");
+            fogPctPow = findFieldUp(dc, "powerMilestonePercentage");
+            fogPctRec = findFieldUp(dc, "recipeMilestonePercentage");
+            fogPctFuel = findFieldUp(dc, "fuelMilestonePercentage");
+            fogPctStr = findFieldUp(dc, "structureMilestonePercentage");
+            return fogProgress != null && fogPctPow != null
+                && fogPctRec != null
+                && fogPctFuel != null
+                && fogPctStr != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static Field findFieldUp(Class<?> cls, String name) {
+        for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
+            try {
+                Field f = c.getDeclaredField(name);
+                f.setAccessible(true);
+                return f;
+            } catch (Throwable ignored) {}
+        }
+        return null;
     }
 
     private static void appendAntimatterForge(Object mte, NBTTagCompound tag) {
