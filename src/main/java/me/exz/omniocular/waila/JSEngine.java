@@ -59,12 +59,12 @@ public class JSEngine {
 
     private static final Map<String, String> fluidList = new HashMap<>();
     private static final Map<String, String> displayNameList = new HashMap<>();
+    private static final Map<String, String> scriptHash = new HashMap<>();
     private static EntityPlayer entityPlayer;
 
     static List<String> getBody(Map<Pattern, Node> patternMap, NBTTagCompound n, String id, EntityPlayer player) {
         entityPlayer = player;
-        int hashCode = n.toString()
-            .hashCode();
+        int hashCode = n.hashCode();
         List<String> list = cache.getUnchecked(hashCode);
         if (list instanceof EmptyList) {
 
@@ -102,7 +102,7 @@ public class JSEngine {
                                 displayname = StatCollector.translateToLocal(display.getTextContent());
                             }
                             String functionContent = line.getTextContent();
-                            String hash = "S" + NBTHelper.MD5(functionContent);
+                            String hash = "S" + scriptHash.computeIfAbsent(functionContent, NBTHelper::MD5);
                             if (!JSEngine.scriptSet.contains(hash)) {
                                 JSEngine.scriptSet.add(hash);
                                 if (!functionContent.contains("return")) {
@@ -148,6 +148,8 @@ public class JSEngine {
 
     public static void initEngine() {
         scriptSet.clear();
+        scriptHash.clear();
+        cache.invalidateAll();
 
         engine = ScriptEngineHandler.manager.getEngineByName("js");
 
