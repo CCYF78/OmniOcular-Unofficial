@@ -9,7 +9,12 @@
   - LATEX
   - QFT
   - 神锻
+  - 束流，LHC及其相关机器
+  - BEC
 - `@Mod` 增加 `acceptableRemoteVersions = "*"`：允许客户端与服务端版本不一致时完成握手
+- 新增几处多方块运行时状态注入，读取 `writeToNBT()` 之外的数据，类名不匹配或旧版 GT 缺类时自动跳过：
+  - 束流，LHC相关
+  - BEC相关
 
 ### 修复
 

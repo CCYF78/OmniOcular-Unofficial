@@ -11,6 +11,7 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.nbt.NBTTagString;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraftforge.fluids.Fluid;
 import net.minecraftforge.fluids.FluidStack;
 
 public final class GTCompat {
@@ -111,6 +112,10 @@ public final class GTCompat {
             appendExoFoundryInfo(mte, tag);
             appendForgeInfo(mte, tag);
             appendModuleInputs(mte, tag);
+            appendBeamlineInfo(mte, tag);
+            appendBECDiodeInfo(mte, tag);
+            appendBECAssemblerInfo(mte, tag);
+            appendBECIONodeInfo(mte, tag);
         } catch (Throwable ignored) {}
     }
 
@@ -389,6 +394,153 @@ public final class GTCompat {
         }
     }
 
+    private static final String BEAMLINE_PACKAGE = "gregtech.common.tileentities.machines.multi.beamcrafting.";
+
+    private static volatile boolean beamReady = false;
+    private static volatile boolean beamBroken = false;
+    private static Field beamInHatches;
+    private static Field beamOutHatches;
+    private static Field beamPacket;
+    private static Method beamGetContent;
+    private static Method beamGetEnergy;
+    private static Method beamGetRate;
+    private static Method beamGetFocus;
+    private static Method beamGetParticle;
+    private static Method beamGetParticleName;
+    private static Field beamParticleShort;
+    private static Field beamAdvancedOut;
+    private static Field beamAcceptedMap;
+
+    private static boolean initBeamline() {
+        try {
+            ClassLoader loader = GTCompat.class.getClassLoader();
+            Class<?> base = find(loader, "gregtech.common.tileentities.machines.multi.beamcrafting.MTEBeamMultiBase");
+            Class<?> connector = find(loader, "gtnhlanth.common.hatch.MTEHatchBeamlineConnector");
+            Class<?> packet = find(loader, "gtnhlanth.common.beamline.BeamLinePacket");
+            Class<?> info = find(loader, "gtnhlanth.common.beamline.BeamInformation");
+            Class<?> particle = find(loader, "gtnhlanth.common.beamline.Particle");
+            Class<?> advanced = find(loader, BEAMLINE_PACKAGE + "MTEHatchAdvancedOutputBeamline");
+            if (base == null || connector == null || packet == null || info == null || particle == null) return false;
+            beamInHatches = findFieldUp(base, "mInputBeamline");
+            beamOutHatches = findFieldUp(base, "mOutputBeamline");
+            beamAdvancedOut = findFieldUp(base, "mAdvancedOutputBeamline");
+            beamAcceptedMap = advanced != null ? findFieldUp(advanced, "acceptedInputMap") : null;
+            beamPacket = findFieldUp(connector, "dataPacket");
+            beamGetContent = findMethod(packet, "getContent");
+            beamGetEnergy = findMethod(info, "getEnergy");
+            beamGetRate = findMethod(info, "getRate");
+            beamGetFocus = findMethod(info, "getFocus");
+            beamGetParticle = findMethod(info, "getParticle");
+            beamGetParticleName = findMethod(particle, "getName");
+            beamParticleShort = findFieldUp(particle, "shortName");
+            return beamInHatches != null && beamOutHatches != null
+                && beamPacket != null
+                && beamGetContent != null
+                && beamGetEnergy != null
+                && beamGetRate != null
+                && beamGetFocus != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void appendBeamlineInfo(Object mte, NBTTagCompound tag) {
+        String className = mte.getClass()
+            .getName();
+        if (!className.startsWith(BEAMLINE_PACKAGE)) return;
+        if (beamBroken) return;
+        if (!beamReady) {
+            beamReady = initBeamline();
+            if (!beamReady) {
+                beamBroken = true;
+                return;
+            }
+        }
+        try {
+            readBeamline(tag, "ooBeamIn", (List<?>) beamInHatches.get(mte));
+            readBeamline(tag, "ooBeamOut", (List<?>) beamOutHatches.get(mte));
+            appendBeamSplitterInfo(tag, mte);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void readBeamline(NBTTagCompound tag, String prefix, List<?> hatches) {
+        if (hatches == null) return;
+        try {
+            for (Object hatch : hatches) {
+                if (hatch == null) continue;
+                Object packet = beamPacket.get(hatch);
+                if (packet == null) continue;
+                Object info = beamGetContent.invoke(packet);
+                if (info == null) continue;
+                tag.setFloat(prefix + "Energy", ((Number) beamGetEnergy.invoke(info)).floatValue());
+                tag.setInteger(prefix + "Rate", ((Number) beamGetRate.invoke(info)).intValue());
+                tag.setFloat(prefix + "Focus", ((Number) beamGetFocus.invoke(info)).floatValue());
+                if (beamGetParticle != null && beamGetParticleName != null) {
+                    Object particle = beamGetParticle.invoke(info);
+                    if (particle != null) {
+                        Object name = beamGetParticleName.invoke(particle);
+                        if (name instanceof String) tag.setString(prefix + "ParticleName", (String) name);
+                        if (beamParticleShort != null) {
+                            Object shortName = beamParticleShort.get(particle);
+                            if (shortName instanceof String)
+                                tag.setString(prefix + "ParticleShort", (String) shortName);
+                        }
+                    }
+                }
+                return;
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    /* 分束器：数接受当前粒子的高级输出仓，按口均分后的通量 */
+    private static void appendBeamSplitterInfo(NBTTagCompound tag, Object mte) {
+        if (beamAdvancedOut == null || beamAcceptedMap == null) return;
+        try {
+            List<?> advancedOut = (List<?>) beamAdvancedOut.get(mte);
+            if (advancedOut == null) return;
+            tag.setInteger("ooSplitterOutCount", advancedOut.size());
+            String currentParticle = null;
+            int inputRate = 0;
+            List<?> inHatches = (List<?>) beamInHatches.get(mte);
+            if (inHatches != null) {
+                for (Object hatch : inHatches) {
+                    if (hatch == null) continue;
+                    Object packet = beamPacket.get(hatch);
+                    if (packet == null) continue;
+                    Object info = beamGetContent.invoke(packet);
+                    if (info == null) continue;
+                    if (beamGetParticle != null && beamGetParticleName != null) {
+                        Object particle = beamGetParticle.invoke(info);
+                        if (particle != null) {
+                            Object name = beamGetParticleName.invoke(particle);
+                            if (name instanceof String) currentParticle = (String) name;
+                        }
+                    }
+                    inputRate = ((Number) beamGetRate.invoke(info)).intValue();
+                    break;
+                }
+            }
+            int accepted = 0;
+            if (currentParticle != null) {
+                for (Object hatch : advancedOut) {
+                    if (hatch == null) continue;
+                    Object map = beamAcceptedMap.get(hatch);
+                    if (!(map instanceof Map)) continue;
+                    for (Map.Entry<?, ?> entry : ((Map<?, ?>) map).entrySet()) {
+                        if (entry.getKey() == null) continue;
+                        Object name = beamGetParticleName.invoke(entry.getKey());
+                        if (currentParticle.equals(name) && Boolean.TRUE.equals(entry.getValue())) {
+                            accepted++;
+                            break;
+                        }
+                    }
+                }
+            }
+            tag.setInteger("ooSplitterAcceptCount", accepted);
+            tag.setInteger("ooSplitterOutRate", accepted > 0 ? inputRate / accepted : 0);
+        } catch (Throwable ignored) {}
+    }
+
     private static Field findFieldUp(Class<?> cls, String name) {
         for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
             try {
@@ -432,6 +584,145 @@ public final class GTCompat {
         } catch (Throwable ignored) {}
     }
 
+    private static void appendBECDiodeInfo(Object mte, NBTTagCompound tag) {
+        try {
+            if (!"tectech.thing.metaTileEntity.multi.bec.MTEBECDiode".equals(
+                mte.getClass()
+                    .getName()))
+                return;
+
+            Field networkField = findFieldUp(mte.getClass(), "network");
+            if (networkField == null) return;
+            Object network = networkField.get(mte);
+            if (network == null) return;
+
+            Class<?> notableElement = Class.forName(
+                "tectech.mechanics.boseEinsteinCondensate.NotableBECFactoryElement",
+                false,
+                mte.getClass()
+                    .getClassLoader());
+            Method getStored = findMethod(network.getClass(), "getStoredCondensate", notableElement);
+            if (getStored == null) return;
+            Object stored = getStored.invoke(network, mte);
+            if (!(stored instanceof Map)) return;
+
+            NBTTagCompound netTag = new NBTTagCompound();
+            for (Map.Entry<?, ?> e : ((Map<?, ?>) stored).entrySet()) {
+                if (!(e.getKey() instanceof Fluid)) continue;
+                netTag.setLong(((Fluid) e.getKey()).getName(), ((Number) e.getValue()).longValue());
+            }
+            tag.setTag("ooBECNetCondensate", netTag);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void appendBECAssemblerInfo(Object mte, NBTTagCompound tag) {
+        try {
+            if (!"tectech.thing.metaTileEntity.multi.bec.MTEBECAssembler".equals(
+                mte.getClass()
+                    .getName()))
+                return;
+
+            Method getNanites = findMethod(mte.getClass(), "getAvailableNanites");
+            Method getTier = findMethod(mte.getClass(), "getCurrentNaniteTier");
+            if (getNanites == null || getTier == null) return;
+
+            tag.setInteger("ooBECNaniteCount", ((Number) getNanites.invoke(mte)).intValue());
+
+            Object tier = getTier.invoke(mte);
+            if (tier != null) {
+                Method describe = findMethod(tier.getClass(), "describe");
+                tag.setString(
+                    "ooBECNaniteTierName",
+                    describe != null ? (String) describe.invoke(tier) : tier.toString());
+            }
+
+            Field networkField = findFieldUp(mte.getClass(), "network");
+            if (networkField == null) return;
+            Object network = networkField.get(mte);
+            if (network == null) return;
+
+            Class<?> notableElement = Class.forName(
+                "tectech.mechanics.boseEinsteinCondensate.NotableBECFactoryElement",
+                false,
+                mte.getClass()
+                    .getClassLoader());
+            Method getStored = findMethod(network.getClass(), "getStoredCondensate", notableElement);
+            if (getStored == null) return;
+            Object stored = getStored.invoke(network, mte);
+            if (!(stored instanceof Map)) return;
+
+            NBTTagCompound netTag = new NBTTagCompound();
+            for (Map.Entry<?, ?> e : ((Map<?, ?>) stored).entrySet()) {
+                if (!(e.getKey() instanceof Fluid)) continue;
+                netTag.setLong(((Fluid) e.getKey()).getName(), ((Number) e.getValue()).longValue());
+            }
+            tag.setTag("ooBECNetCondensate", netTag);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void appendBECIONodeInfo(Object mte, NBTTagCompound tag) {
+        try {
+            if (!"tectech.thing.metaTileEntity.multi.bec.MTEBECIONode".equals(
+                mte.getClass()
+                    .getName()))
+                return;
+
+            Method getState = findMethod(mte.getClass(), "getStateEnum");
+            if (getState != null) tag.setString("ooBECIONodeState", ((Enum<?>) getState.invoke(mte)).name());
+
+            Method maxParallel = findDeclaredMethod(mte.getClass(), "getControllerMaxParallel");
+            if (maxParallel != null) tag.setInteger("ooBECIONodeMaxParallel", (Integer) maxParallel.invoke(mte));
+
+            Method available = findMethod(mte.getClass(), "getAvailableNanites");
+            if (available != null) tag.setInteger("ooBECIONodeNaniteCount", (Integer) available.invoke(mte));
+
+            Method getAssembler = findDeclaredMethod(mte.getClass(), "getAssembler");
+            if (getAssembler != null) {
+                Object assembler = getAssembler.invoke(mte);
+                if (assembler != null) {
+                    Method currentTier = findMethod(assembler.getClass(), "getCurrentNaniteTier");
+                    if (currentTier != null) {
+                        Object tier = currentTier.invoke(assembler);
+                        if (tier != null) {
+                            Method describe = findMethod(tier.getClass(), "describe");
+                            tag.setString(
+                                "ooBECIONodeProvidedTierName",
+                                describe != null ? (String) describe.invoke(tier) : tier.toString());
+                        }
+                    }
+                }
+            }
+
+            Field tierField = findFieldUp(mte.getClass(), "requiredTier");
+            if (tierField != null) {
+                Object tier = tierField.get(mte);
+                if (tier != null) {
+                    Method describe = findMethod(tier.getClass(), "describe");
+                    tag.setString(
+                        "ooBECIONodeTierName",
+                        describe != null ? (String) describe.invoke(tier) : tier.toString());
+                }
+            }
+
+            Method nextSwitch = findDeclaredMethod(mte.getClass(), "getNextNaniteSwitch");
+            if (nextSwitch != null) {
+                Object step = nextSwitch.invoke(mte);
+                if (step != null) {
+                    Method nanite = findMethod(step.getClass(), "nanite");
+                    if (nanite != null) {
+                        Object tier = nanite.invoke(step);
+                        if (tier != null) {
+                            Method describe = findMethod(tier.getClass(), "describe");
+                            tag.setString(
+                                "ooBECIONodeNextTierName",
+                                describe != null ? (String) describe.invoke(tier) : tier.toString());
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private static Class<?> find(ClassLoader loader, String name) {
         try {
             return Class.forName(name, false, loader);
@@ -446,5 +737,16 @@ public final class GTCompat {
         } catch (Throwable e) {
             return null;
         }
+    }
+
+    private static Method findDeclaredMethod(Class<?> owner, String name, Class<?>... params) {
+        for (Class<?> c = owner; c != null; c = c.getSuperclass()) {
+            try {
+                Method m = c.getDeclaredMethod(name, params);
+                m.setAccessible(true);
+                return m;
+            } catch (Throwable ignored) {}
+        }
+        return null;
     }
 }
